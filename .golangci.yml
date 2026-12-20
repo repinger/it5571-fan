@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Strict static analysis configuration for it5571-fan (golangci-lint v2).
+# Rules are explicitly allowlisted for traceability and tuned for a small,
+# root-privileged Linux hardware controller accessing /dev/port and sysfs DMI.
+
+version: "2"
+
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+
+linters:
+  default: none
+  enable:
+    # Correctness & Reliability
+    - asasalint
+    - copyloopvar
+    - durationcheck
+    - errcheck
+    - errname
+    - errorlint
+    - exhaustive
+    - forcetypeassert
+    - gocheckcompilerdirectives
+    - govet
+    - ineffassign
+    - intrange
+    - makezero
+    - mirror
+    - musttag
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - wastedassign
+
+    # Security & Supply Chain
+    - asciicheck
+    - bidichk
+    - depguard
+    - gomoddirectives
+    - gosec
+    - reassign
+
+    # Concurrency & Determinism
+    - containedctx
+    - contextcheck
+    - fatcontext
+    - gochecknoglobals
+    - gochecknoinits
+    - recvcheck
+
+    # Code Quality, Complexity & Maintainability
+    - cyclop
+    - dogsled
+    - exptostd
+    - funlen
+    - gocognit
+    - goconst
+    - gocritic
+    - godoclint
+    - godot
+    - godox
+    - goheader
+    - misspell
+    - modernize
+    - nakedret
+    - nestif
+    - nolintlint
+    - predeclared
+    - revive
+    - usestdlibvars
+
+    # Testing Standards
+    - testableexamples
+    - thelper
+    - tparallel
+    - usetesting
+
+  settings:
+    cyclop:
+      max-complexity: 15
+      package-average: 0.0
+
+    depguard:
+      rules:
+        main:
+          files:
+            - "$all"
+          deny:
+            - pkg: unsafe
+              desc: "unsafe memory operations are prohibited without explicit architecture review"
+            - pkg: os/exec
+              desc: "subprocess execution is prohibited in a root-privileged hardware controller"
+            - pkg: net
+              desc: "network access is out of scope for it5571-fan"
+            - pkg: net/http
+              desc: "HTTP access is out of scope for it5571-fan"
+            - pkg: crypto/md5
+              desc: "MD5 is cryptographically broken"
+            - pkg: crypto/sha1
+              desc: "SHA-1 is cryptographically broken"
+            - pkg: math/rand
+              desc: "non-cryptographic RNG is not used in it5571-fan; use crypto/rand if ever needed"
+            - pkg: math/rand/v2
+              desc: "non-cryptographic RNG is not used in it5571-fan; use crypto/rand if ever needed"
+        no-reflect-in-prod:
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: reflect
+              desc: "reflection is prohibited in production code; use explicit types"
+
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+      disable-default-exclusions: true
+
+    exhaustive:
+      default-signifies-exhaustive: false
+
+    funlen:
+      lines: 90
+      statements: 60
+      ignore-comments: true
+
+    gocognit:
+      min-complexity: 18
+
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+        - style
+      disabled-checks:
+        - hugeParam # PlatformConfig is passed by value intentionally for immutability in a cold CLI path.
+
+    godoclint:
+      default: all
+
+    godot:
+      scope: declarations
+      capital: false
+
+    goheader:
+      template: |-
+        SPDX-License-Identifier: GPL-2.0-only
+
+    gomoddirectives:
+      replace-local: false
+      exclude-forbidden: true
+      retract-allow-no-explanation: false
+
+    gosec:
+      severity: low
+      confidence: low
+      config:
+        global:
+          audit: true
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # Minor memory padding optimization not warranted for small CLI structs.
+
+    nakedret:
+      max-func-lines: 0
+
+    nestif:
+      min-complexity: 4
+
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+
+    revive:
+      severity: warning
+      enable-all-rules: false
+      rules:
+        - name: blank-imports
+        - name: bool-literal-in-expr
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: defer
+        - name: dot-imports
+        - name: early-return
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: unused-receiver
+        - name: var-declaration
+        - name: var-naming
+
+    staticcheck:
+      checks:
+        - all
+
+    usetesting:
+      os-temp-dir: true
+      context-background: true
+      context-todo: true
+
+  exclusions:
+    generated: strict
+    rules:
+      # Test functions commonly hold table fixtures and subtest matrices that exceed
+      # production length/complexity budgets and use literal test fixtures.
+      - path: _test\.go$
+        linters:
+          - cyclop
+          - funlen
+          - gocognit
+          - goconst
+          - godoclint
+          - nestif
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      extra-rules: false
+      module-path: it5571-fan
+    goimports:
+      local-prefixes:
+        - it5571-fan
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
