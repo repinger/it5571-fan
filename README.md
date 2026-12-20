@@ -95,7 +95,7 @@ Linting uses `golangci-lint` v2 (`.golangci.yml`, pinned to `v2.16.0` in CI) wit
 
 - IT5571 runs vendor-specific 8051 firmware. Do **not** run on other boards with `--profile` without verifying the `DCR` channels, `CTR` ceiling, and tachometer clock first.
 - Manual mode overrides EC thermal protection; low PWM under load can overheat CPU/GPU.
-- Userspace `/dev/port` access has no kernel mutex against other tools or drivers (unload `it5571_fan` before using `set`).
+- Userspace `/dev/port` access has no kernel mutex against other tools or drivers.
 
 ## License
 

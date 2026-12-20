@@ -12,7 +12,7 @@ Step-by-step guide to discovering, verifying, and adding a new laptop profile to
   cat /sys/kernel/security/lockdown
   ```
   Must show `[none]`. Otherwise `/dev/port` cannot be opened read/write.
-- No competing EC fan driver or tool running (for example, unload `it5571_fan` if loaded).
+- No competing EC fan driver or tool running.
 
 ## 2. Collect DMI Identifiers
 

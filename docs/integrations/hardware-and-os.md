@@ -21,7 +21,7 @@ Implemented in `OpenPort` and `EC` ([`internal/fanctl/port.go:34-86`](../../inte
 - **Kernel requirements**:
   - Root privileges (`CAP_SYS_RAWIO` / `sudo`).
   - Kernel lockdown disabled (`kernel lockdown = none`).
-  - No kernel mutex coordinates `/dev/port` access between userspace tools and kernel drivers. Unload any conflicting driver (such as `it5571_fan`) before running `set`.
+  - No kernel mutex coordinates `/dev/port` access between userspace tools and kernel drivers. Unload any conflicting driver before running `set`.
 
 ## 3. ITE Super I/O & I2EC Register Protocol
 

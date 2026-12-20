@@ -50,5 +50,5 @@ Supported hardware is declared in [`platforms.yaml`](../platforms.yaml) and matc
 
 - **Vendor-specific EC firmware**: Do not pass `--profile` on an unlisted laptop without first verifying the board's `DCR` register addresses, `dcr_max` ceiling, and tachometer numerator (`tach_num`).
 - **Thermal override**: Manual `set` mode overrides EC automatic fan control. Low PWM under heavy load can overheat CPU/GPU.
-- **No cross-process locking**: Userspace `/dev/port` access has no kernel mutex against other tools or drivers (for example, unload any `it5571_fan` kernel module before running `set`).
+- **No cross-process locking**: Userspace `/dev/port` access has no kernel mutex against other tools or drivers.
 - **Root & lockdown**: Requires root privileges and Linux kernel lockdown disabled (`none`) so `/dev/port` can be opened read/write.
