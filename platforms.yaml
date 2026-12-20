@@ -1,0 +1,31 @@
+# Supported platforms for it5571-fan.
+#
+# Each entry matches exact stripped values from /sys/class/dmi/id/<key>.
+# Allowed match keys:
+#   sys_vendor, product_name, product_version, board_name, board_vendor, bios_version
+#
+# Optional fields default to:
+#   sio_port: 0x4E
+#   chip_id: 0x5571
+#   dcr_max: 0x7F
+#   tach_num: 2156250
+#   refresh_s: 0.01
+
+platforms:
+  - name: lenovo-ideapad-pro-5-14irh8
+    match:
+      sys_vendor: LENOVO
+      board_name: LNVNB161216
+      product_name: 83AL
+    sio_port: 0x4E
+    chip_id: 0x5571
+    dcr_max: 0x7F  # values > 0x7f wrap modulo 128
+    tach_num: 2156250
+    refresh_s: 0.01  # EC overwrites DCR every ~50 ms
+    fans:
+      - name: fan1
+        dcr: 0x1804  # DCR2
+        tach: 0x181E  # F1TLRR/MR
+      - name: fan2
+        dcr: 0x1805  # DCR3
+        tach: 0x1820  # F2TLRR/MR
