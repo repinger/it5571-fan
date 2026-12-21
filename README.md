@@ -65,32 +65,6 @@ Allowed `match` keys: `sys_vendor`, `product_name`, `product_version`, `board_na
 
 For step-by-step instructions to discover and verify registers on a new laptop, see [docs/adding-a-platform.md](docs/adding-a-platform.md).
 
-## Architecture
-
-- `cmd/it5571-fan/main.go`: Thin CLI entrypoint wiring `SIGINT`/`SIGTERM` via `signal.NotifyContext` into `fanctl.Run`.
-- `internal/fanctl/config.go`: `PlatformConfig`/`FanConfig` types, strict `yaml.Node`-based loader and schema validator, config path discovery, sysfs DMI reading, and profile resolution.
-- `internal/fanctl/port.go`: `Port` interface (`io.ReaderAt`/`io.WriterAt`/`io.Closer`), `/dev/port` opener, and `EC` Super I/O + I2EC register operations including MSB-rollover-safe tachometer reads.
-- `internal/fanctl/fan.go`: Round-half-to-even PWM/DCR scaling, strict PWM and duration parsing, status formatting, and context-aware fan hold loop.
-- `internal/fanctl/cli.go`: Position-independent flag/subcommand parsing, fan-count-aware set-request validation, and testable `Run` orchestration.
-
-## Development & Tests
-
-```bash
-gofmt -l cmd internal
-go vet ./...
-golangci-lint config verify
-golangci-lint run ./...
-go test -race -cover ./...
-```
-
-Linting uses `golangci-lint` v2 (`.golangci.yml`, pinned to `v2.16.0` in CI) with an explicit allowlist covering correctness, security, concurrency/determinism, complexity, documentation, and test standards.
-
-## Notes
-
-- YAML parsing uses `go.yaml.in/yaml/v4` (YAML 1.2): quote numeric DMI values (e.g. `"8300"`); multi-document files and duplicate mapping keys are rejected.
-- PWM/DCR scaling uses round-half-to-even (`math.RoundToEven`).
-- During `set`, `SIGINT`/`SIGTERM` wakes the hold loop immediately rather than waiting for the remainder of `refresh_s`.
-
 ## Warnings
 
 - IT5571 runs vendor-specific 8051 firmware. Do **not** run on other boards with `--profile` without verifying the `DCR` channels, `CTR` ceiling, and tachometer clock first.
