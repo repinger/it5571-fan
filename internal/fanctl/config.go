@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -44,7 +45,6 @@ const (
 	SystemConfigPath = "/etc/it5571-fan/platforms.yaml"
 
 	yamlTagInt = "!!int"
-	keyName    = "name"
 )
 
 func allowedDMIKeys() map[string]struct{} {
@@ -55,33 +55,6 @@ func allowedDMIKeys() map[string]struct{} {
 		"board_name":      {},
 		"board_vendor":    {},
 		"bios_version":    {},
-	}
-}
-
-func rootKeys() map[string]struct{} {
-	return map[string]struct{}{
-		"platforms": {},
-	}
-}
-
-func platformKeys() map[string]struct{} {
-	return map[string]struct{}{
-		keyName:     {},
-		"match":     {},
-		"sio_port":  {},
-		"chip_id":   {},
-		"dcr_max":   {},
-		"tach_num":  {},
-		"refresh_s": {},
-		"fans":      {},
-	}
-}
-
-func fanKeys() map[string]struct{} {
-	return map[string]struct{}{
-		keyName: {},
-		"dcr":   {},
-		"tach":  {},
 	}
 }
 
@@ -104,27 +77,88 @@ type PlatformConfig struct {
 	Fans     []FanConfig
 }
 
-func decodeSingleYAMLDoc(path string, data []byte) (*yaml.Node, error) {
+type strictString string
+
+func (s *strictString) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode || value.ShortTag() != "!!str" {
+		return errors.New("must be a string (quote numeric values in YAML)")
+	}
+	stripped := strings.TrimSpace(value.Value)
+	if stripped == "" {
+		return errors.New("must not be empty")
+	}
+	*s = strictString(stripped)
+	return nil
+}
+
+type strictInt int64
+
+func (n *strictInt) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode || value.ShortTag() != yamlTagInt {
+		return errors.New("must be an integer")
+	}
+	var v int64
+	if err := value.Decode(&v); err != nil {
+		return fmt.Errorf("invalid integer %q", value.Value)
+	}
+	*n = strictInt(v)
+	return nil
+}
+
+type strictPositiveFloat float64
+
+func (f *strictPositiveFloat) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return errors.New("must be a number")
+	}
+	if tag := value.ShortTag(); tag != yamlTagInt && tag != "!!float" {
+		return errors.New("must be a number")
+	}
+	var v float64
+	if err := value.Decode(&v); err != nil || !isPositiveFinite(v) {
+		return errors.New("must be a finite number > 0")
+	}
+	*f = strictPositiveFloat(v)
+	return nil
+}
+
+type rawConfigFile struct {
+	Platforms []rawPlatform `yaml:"platforms"`
+}
+
+type rawPlatform struct {
+	Name     *strictString            `yaml:"name"`
+	Match    map[string]*strictString `yaml:"match"`
+	SIOPort  *strictInt               `yaml:"sio_port"`
+	ChipID   *strictInt               `yaml:"chip_id"`
+	DCRMax   *strictInt               `yaml:"dcr_max"`
+	TachNum  *strictInt               `yaml:"tach_num"`
+	RefreshS *strictPositiveFloat     `yaml:"refresh_s"`
+	Fans     []rawFan                 `yaml:"fans"`
+}
+
+type rawFan struct {
+	Name *strictString `yaml:"name"`
+	DCR  *strictInt    `yaml:"dcr"`
+	Tach *strictInt    `yaml:"tach"`
+}
+
+func decodeSingleYAML(path string, data []byte, dst any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
+	dec.KnownFields(true)
+	if err := dec.Decode(dst); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("%s must be a mapping", path)
+			return fmt.Errorf("%s must be a mapping", path)
 		}
-		return nil, err
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	var extra yaml.Node
-	err := dec.Decode(&extra)
-	if err == nil {
-		return nil, fmt.Errorf("%s must contain a single YAML document", path)
+	if err := dec.Decode(&extra); err == nil {
+		return fmt.Errorf("%s must contain a single YAML document", path)
+	} else if !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	if !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		return doc.Content[0], nil
-	}
-	return nil, fmt.Errorf("%s must be a mapping", path)
+	return nil
 }
 
 // LoadPlatforms loads and validates platform profiles from a YAML file.
@@ -134,33 +168,20 @@ func LoadPlatforms(path string) ([]PlatformConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootNode, err := decodeSingleYAMLDoc(path, data)
-	if err != nil {
+	var raw rawConfigFile
+	if err := decodeSingleYAML(path, data, &raw); err != nil {
 		return nil, err
 	}
-	root, err := asMapping(rootNode, path)
-	if err != nil {
-		return nil, err
-	}
-	if keyErr := checkKeys(root, rootKeys(), path); keyErr != nil {
-		return nil, keyErr
-	}
-
-	rawPlatforms, ok := root["platforms"]
-	if !ok {
-		return nil, fmt.Errorf("%s: 'platforms' must be a non-empty list", path)
-	}
-	rawPlatforms = derefAlias(rawPlatforms)
-	if rawPlatforms == nil || rawPlatforms.Kind != yaml.SequenceNode || len(rawPlatforms.Content) == 0 {
+	if len(raw.Platforms) == 0 {
 		return nil, fmt.Errorf("%s: 'platforms' must be a non-empty list", path)
 	}
 
-	platforms := make([]PlatformConfig, 0, len(rawPlatforms.Content))
-	seenNames := make(map[string]struct{}, len(rawPlatforms.Content))
-	for idx, item := range rawPlatforms.Content {
-		profile, parseErr := parsePlatform(item, fmt.Sprintf("platforms[%d]", idx))
-		if parseErr != nil {
-			return nil, parseErr
+	platforms := make([]PlatformConfig, 0, len(raw.Platforms))
+	seenNames := make(map[string]struct{}, len(raw.Platforms))
+	for idx, entry := range raw.Platforms {
+		profile, buildErr := entry.build(fmt.Sprintf("platforms[%d]", idx))
+		if buildErr != nil {
+			return nil, buildErr
 		}
 		if _, dup := seenNames[profile.Name]; dup {
 			return nil, fmt.Errorf("%s: duplicate platform name %q", path, profile.Name)
@@ -169,6 +190,121 @@ func LoadPlatforms(path string) ([]PlatformConfig, error) {
 		platforms = append(platforms, profile)
 	}
 	return platforms, nil
+}
+
+func intInRange(v *strictInt, def, lo, hi int64, ctx string) (int64, error) {
+	if v == nil {
+		return def, nil
+	}
+	val := int64(*v)
+	if val < lo || val > hi {
+		return 0, fmt.Errorf("%s must be in %d..0x%x, got %d", ctx, lo, hi, val)
+	}
+	return val, nil
+}
+
+func (r rawPlatform) build(ctx string) (PlatformConfig, error) {
+	if r.Name == nil {
+		return PlatformConfig{}, fmt.Errorf("%s missing required key \"name\"", ctx)
+	}
+	name := string(*r.Name)
+	pCtx := fmt.Sprintf("platform %q", name)
+
+	match, err := buildMatch(r.Match, pCtx+".match")
+	if err != nil {
+		return PlatformConfig{}, err
+	}
+	fans, err := buildFans(r.Fans, pCtx+".fans")
+	if err != nil {
+		return PlatformConfig{}, err
+	}
+	sioPort, err := intInRange(r.SIOPort, int64(DefaultSIOPort), 0, AddrMax-1, pCtx+".sio_port")
+	if err != nil {
+		return PlatformConfig{}, err
+	}
+	chipID, err := intInRange(r.ChipID, int64(DefaultChipID), 0, AddrMax, pCtx+".chip_id")
+	if err != nil {
+		return PlatformConfig{}, err
+	}
+	dcrMax, err := intInRange(r.DCRMax, int64(DefaultDCRMax), 1, ByteMax, pCtx+".dcr_max")
+	if err != nil {
+		return PlatformConfig{}, err
+	}
+	tachNum, err := intInRange(r.TachNum, DefaultTachNum, 1, math.MaxInt64, pCtx+".tach_num")
+	if err != nil {
+		return PlatformConfig{}, err
+	}
+	refreshS := DefaultRefreshS
+	if r.RefreshS != nil {
+		refreshS = float64(*r.RefreshS)
+	}
+
+	return PlatformConfig{
+		Name:     name,
+		Match:    match,
+		SIOPort:  uint16(sioPort), //nolint:gosec // G115: bounded by intInRange [0, AddrMax-1].
+		ChipID:   uint16(chipID),  //nolint:gosec // G115: bounded by intInRange [0, AddrMax].
+		DCRMax:   uint8(dcrMax),   //nolint:gosec // G115: bounded by intInRange [1, ByteMax].
+		TachNum:  tachNum,
+		RefreshS: refreshS,
+		Fans:     fans,
+	}, nil
+}
+
+func buildMatch(raw map[string]*strictString, ctx string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("%s must not be empty", ctx)
+	}
+	allowed := allowedDMIKeys()
+	var unknown []string
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		if _, ok := allowed[k]; !ok {
+			unknown = append(unknown, k)
+			continue
+		}
+		if v == nil {
+			return nil, fmt.Errorf("%s.%s must be a non-empty string", ctx, k)
+		}
+		out[k] = string(*v)
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return nil, fmt.Errorf("%s has unknown keys: %s", ctx, strings.Join(unknown, ", "))
+	}
+	return out, nil
+}
+
+func buildFans(raw []rawFan, ctx string) ([]FanConfig, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("%s must be a non-empty list", ctx)
+	}
+	fans := make([]FanConfig, 0, len(raw))
+	for i, entry := range raw {
+		fanCtx := fmt.Sprintf("%s[%d]", ctx, i)
+		if entry.DCR == nil || entry.Tach == nil {
+			return nil, fmt.Errorf("%s requires 'dcr' and 'tach'", fanCtx)
+		}
+		dcr, err := intInRange(entry.DCR, 0, 0, AddrMax, fanCtx+".dcr")
+		if err != nil {
+			return nil, err
+		}
+		// tach reads lsb_addr and lsb_addr + 1, so max base address is AddrMax - 1.
+		tach, err := intInRange(entry.Tach, 0, 0, AddrMax-1, fanCtx+".tach")
+		if err != nil {
+			return nil, err
+		}
+		name := fmt.Sprintf("fan%d", i+1)
+		if entry.Name != nil {
+			name = string(*entry.Name)
+		}
+		fans = append(fans, FanConfig{
+			Name: name,
+			DCR:  uint16(dcr),  //nolint:gosec // G115: bounded by intInRange [0, AddrMax].
+			Tach: uint16(tach), //nolint:gosec // G115: bounded by intInRange [0, AddrMax-1].
+		})
+	}
+	return fans, nil
 }
 
 // DefaultConfigPaths returns candidate platforms.yaml paths in lookup order:
@@ -204,17 +340,6 @@ func FindConfigPath(explicit *string, defaults ...string) (string, error) {
 	return "", fmt.Errorf("no platforms.yaml found (searched: %s)", strings.Join(candidates, ", "))
 }
 
-func readRootFile(root *os.Root, name string) ([]byte, error) {
-	// Use Open+ReadAll rather than (*os.Root).ReadFile to stay compatible with go 1.24.
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	//nolint:errcheck,gosec // G104: read-only sysfs file close error cannot affect read bytes.
-	defer func() { _ = f.Close() }()
-	return io.ReadAll(f)
-}
-
 // ReadDMI reads non-empty stripped values for allowed DMI keys from dmiDir.
 func ReadDMI(dmiDir string) map[string]string {
 	dmi := make(map[string]string)
@@ -225,13 +350,12 @@ func ReadDMI(dmiDir string) map[string]string {
 	}
 	//nolint:errcheck,gosec // G104: read-only directory fd close error cannot affect collected DMI fields.
 	defer func() { _ = root.Close() }()
-	for _, key := range sortedKeys(allowedDMIKeys()) {
-		data, readErr := readRootFile(root, key)
+	for _, key := range slices.Sorted(maps.Keys(allowedDMIKeys())) {
+		data, readErr := root.ReadFile(key)
 		if readErr != nil {
 			continue
 		}
-		text := strings.TrimSpace(string(data))
-		if text != "" {
+		if text := strings.TrimSpace(string(data)); text != "" {
 			dmi[key] = text
 		}
 	}
@@ -275,7 +399,7 @@ func ResolvePlatform(platforms []PlatformConfig, profileName *string, dmiDir str
 	detected := "<none>"
 	if len(dmi) > 0 {
 		parts := make([]string, 0, len(dmi))
-		for _, k := range sortedMapKeys(dmi) {
+		for _, k := range slices.Sorted(maps.Keys(dmi)) {
 			parts = append(parts, fmt.Sprintf("%s=%q", k, dmi[k]))
 		}
 		detected = strings.Join(parts, ", ")
@@ -294,298 +418,4 @@ func matchesDMI(rule, dmi map[string]string) bool {
 		}
 	}
 	return true
-}
-
-func optionalUint16(data map[string]*yaml.Node, key string, def uint16, lo, hi int64, pCtx string) (uint16, error) {
-	n, ok := data[key]
-	if !ok {
-		return def, nil
-	}
-	val, err := asIntInRange(n, lo, hi, pCtx+"."+key)
-	if err != nil {
-		return 0, err
-	}
-	return uint16(val), nil //nolint:gosec // G115: callers pass hi <= AddrMax (0xFFFF).
-}
-
-func optionalUint8(data map[string]*yaml.Node, key string, def uint8, lo, hi int64, pCtx string) (uint8, error) {
-	n, ok := data[key]
-	if !ok {
-		return def, nil
-	}
-	val, err := asIntInRange(n, lo, hi, pCtx+"."+key)
-	if err != nil {
-		return 0, err
-	}
-	return uint8(val), nil //nolint:gosec // G115: callers pass hi <= ByteMax (0xFF).
-}
-
-func optionalPositiveInt64(data map[string]*yaml.Node, key string, def int64, pCtx string) (int64, error) {
-	n, ok := data[key]
-	if !ok {
-		return def, nil
-	}
-	n = derefAlias(n)
-	if n == nil || n.Kind != yaml.ScalarNode || n.ShortTag() != yamlTagInt {
-		return 0, fmt.Errorf("%s.%s must be a positive integer", pCtx, key)
-	}
-	val := def
-	if err := n.Decode(&val); err != nil || val <= 0 {
-		return 0, fmt.Errorf("%s.%s must be a positive integer", pCtx, key)
-	}
-	return val, nil
-}
-
-func optionalPositiveFloat(data map[string]*yaml.Node, key string, def float64, pCtx string) (float64, error) {
-	n, ok := data[key]
-	if !ok {
-		return def, nil
-	}
-	return asPositiveFloat(n, pCtx+"."+key)
-}
-
-func parsePlatform(node *yaml.Node, ctx string) (PlatformConfig, error) {
-	data, err := asMapping(node, ctx)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	if keyErr := checkKeys(data, platformKeys(), ctx); keyErr != nil {
-		return PlatformConfig{}, keyErr
-	}
-	for _, required := range []string{keyName, "match", "fans"} {
-		if _, ok := data[required]; !ok {
-			return PlatformConfig{}, fmt.Errorf("%s missing required key %q", ctx, required)
-		}
-	}
-
-	name, err := asNonEmptyString(data[keyName], ctx+"."+keyName)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	pCtx := fmt.Sprintf("platform %q", name)
-
-	sioPort, err := optionalUint16(data, "sio_port", DefaultSIOPort, 0, AddrMax-1, pCtx)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	chipID, err := optionalUint16(data, "chip_id", DefaultChipID, 0, AddrMax, pCtx)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	dcrMax, err := optionalUint8(data, "dcr_max", DefaultDCRMax, 1, ByteMax, pCtx)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	tachNum, err := optionalPositiveInt64(data, "tach_num", DefaultTachNum, pCtx)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	refreshS, err := optionalPositiveFloat(data, "refresh_s", DefaultRefreshS, pCtx)
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	match, err := parseMatch(data["match"], pCtx+".match")
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-	fans, err := parseFans(data["fans"], pCtx+".fans")
-	if err != nil {
-		return PlatformConfig{}, err
-	}
-
-	return PlatformConfig{
-		Name:     name,
-		Match:    match,
-		SIOPort:  sioPort,
-		ChipID:   chipID,
-		DCRMax:   dcrMax,
-		TachNum:  tachNum,
-		RefreshS: refreshS,
-		Fans:     fans,
-	}, nil
-}
-
-func parseMatch(node *yaml.Node, ctx string) (map[string]string, error) {
-	mapping, err := asMapping(node, ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(mapping) == 0 {
-		return nil, fmt.Errorf("%s must not be empty", ctx)
-	}
-	if keyErr := checkKeys(mapping, allowedDMIKeys(), ctx); keyErr != nil {
-		return nil, keyErr
-	}
-	out := make(map[string]string, len(mapping))
-	for key, item := range mapping {
-		val, strErr := asNonEmptyString(item, ctx+"."+key)
-		if strErr != nil {
-			return nil, strErr
-		}
-		out[key] = val
-	}
-	return out, nil
-}
-
-func parseFan(entry *yaml.Node, idx int, fanCtx string) (FanConfig, error) {
-	data, err := asMapping(entry, fanCtx)
-	if err != nil {
-		return FanConfig{}, err
-	}
-	if keyErr := checkKeys(data, fanKeys(), fanCtx); keyErr != nil {
-		return FanConfig{}, keyErr
-	}
-	dcrNode, hasDCR := data["dcr"]
-	tachNode, hasTach := data["tach"]
-	if !hasDCR || !hasTach {
-		return FanConfig{}, fmt.Errorf("%s requires 'dcr' and 'tach'", fanCtx)
-	}
-	name := fmt.Sprintf("fan%d", idx+1)
-	if nameNode, ok := data[keyName]; ok {
-		name, err = asNonEmptyString(nameNode, fanCtx+"."+keyName)
-		if err != nil {
-			return FanConfig{}, err
-		}
-	}
-	dcr, err := asIntInRange(dcrNode, 0, AddrMax, fanCtx+".dcr")
-	if err != nil {
-		return FanConfig{}, err
-	}
-	// tach reads lsb_addr and lsb_addr + 1, so max base address is AddrMax - 1.
-	tach, err := asIntInRange(tachNode, 0, AddrMax-1, fanCtx+".tach")
-	if err != nil {
-		return FanConfig{}, err
-	}
-	return FanConfig{
-		Name: name,
-		DCR:  uint16(dcr),  //nolint:gosec // G115: bounded by asIntInRange [0, AddrMax].
-		Tach: uint16(tach), //nolint:gosec // G115: bounded by asIntInRange [0, AddrMax-1].
-	}, nil
-}
-
-func parseFans(node *yaml.Node, ctx string) ([]FanConfig, error) {
-	node = derefAlias(node)
-	if node == nil || node.Kind != yaml.SequenceNode || len(node.Content) == 0 {
-		return nil, fmt.Errorf("%s must be a non-empty list", ctx)
-	}
-	fans := make([]FanConfig, 0, len(node.Content))
-	for i, entry := range node.Content {
-		fan, err := parseFan(entry, i, fmt.Sprintf("%s[%d]", ctx, i))
-		if err != nil {
-			return nil, err
-		}
-		fans = append(fans, fan)
-	}
-	return fans, nil
-}
-
-func derefAlias(node *yaml.Node) *yaml.Node {
-	for range 64 {
-		if node == nil || node.Kind != yaml.AliasNode {
-			return node
-		}
-		node = node.Alias
-	}
-	return nil
-}
-
-func asMapping(node *yaml.Node, ctx string) (map[string]*yaml.Node, error) {
-	node = derefAlias(node)
-	if node == nil || node.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s must be a mapping", ctx)
-	}
-	out := make(map[string]*yaml.Node, len(node.Content)/2)
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		keyNode := derefAlias(node.Content[i])
-		if keyNode == nil || keyNode.Kind != yaml.ScalarNode || keyNode.ShortTag() != "!!str" {
-			got := "<invalid>"
-			if keyNode != nil {
-				got = fmt.Sprintf("%q", keyNode.Value)
-			}
-			return nil, fmt.Errorf("%s keys must be strings, got %s", ctx, got)
-		}
-		if _, dup := out[keyNode.Value]; dup {
-			return nil, fmt.Errorf("%s has duplicate key %q", ctx, keyNode.Value)
-		}
-		out[keyNode.Value] = node.Content[i+1]
-	}
-	return out, nil
-}
-
-func checkKeys(data map[string]*yaml.Node, allowed map[string]struct{}, ctx string) error {
-	var unknown []string
-	for k := range data {
-		if _, ok := allowed[k]; !ok {
-			unknown = append(unknown, k)
-		}
-	}
-	if len(unknown) > 0 {
-		slices.Sort(unknown)
-		return fmt.Errorf("%s has unknown keys: %s", ctx, strings.Join(unknown, ", "))
-	}
-	return nil
-}
-
-func asNonEmptyString(node *yaml.Node, ctx string) (string, error) {
-	node = derefAlias(node)
-	if node == nil || node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str" {
-		return "", fmt.Errorf("%s must be a string (quote numeric values in YAML)", ctx)
-	}
-	stripped := strings.TrimSpace(node.Value)
-	if stripped == "" {
-		return "", fmt.Errorf("%s must not be empty", ctx)
-	}
-	return stripped, nil
-}
-
-func asIntInRange(node *yaml.Node, lo, hi int64, ctx string) (int64, error) {
-	node = derefAlias(node)
-	if node == nil || node.Kind != yaml.ScalarNode || node.ShortTag() != yamlTagInt {
-		return 0, fmt.Errorf("%s must be an integer", ctx)
-	}
-	var val int64
-	if err := node.Decode(&val); err != nil {
-		return 0, fmt.Errorf("%s must be in %d..0x%x, got %s", ctx, lo, hi, node.Value)
-	}
-	if val < lo || val > hi {
-		return 0, fmt.Errorf("%s must be in %d..0x%x, got %d", ctx, lo, hi, val)
-	}
-	return val, nil
-}
-
-func asPositiveFloat(node *yaml.Node, ctx string) (float64, error) {
-	node = derefAlias(node)
-	if node == nil || node.Kind != yaml.ScalarNode {
-		return 0, fmt.Errorf("%s must be a number", ctx)
-	}
-	tag := node.ShortTag()
-	if tag != yamlTagInt && tag != "!!float" {
-		return 0, fmt.Errorf("%s must be a number", ctx)
-	}
-	var val float64
-	if err := node.Decode(&val); err != nil {
-		return 0, fmt.Errorf("%s must be a finite number > 0", ctx)
-	}
-	if math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 {
-		return 0, fmt.Errorf("%s must be a finite number > 0", ctx)
-	}
-	return val, nil
-}
-
-func sortedKeys(m map[string]struct{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func sortedMapKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
