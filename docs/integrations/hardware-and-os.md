@@ -4,7 +4,7 @@
 
 ## 1. Linux sysfs DMI (`/sys/class/dmi/id`)
 
-Implemented in `ReadDMI` ([`internal/fanctl/config.go:207-239`](../../internal/fanctl/config.go#L207-L239)).
+Implemented in `ReadDMI` ([`internal/fanctl/config.go:344-363`](../../internal/fanctl/config.go#L344-L363)).
 
 - **Purpose**: Identify the host motherboard/system so only known-safe EC register layouts are used automatically.
 - **Containment**: Opens `dmiDir` with `os.OpenRoot(dmiDir)` to prevent symlink traversal or path escape outside the DMI directory.

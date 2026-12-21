@@ -49,11 +49,12 @@ Flags are position-independent (parsed in a single scan over `os.Args[1:]` befor
 
 For discovering and verifying registers on a new laptop, see [Adding a Platform](adding-a-platform.md).
 
-Implemented in [`internal/fanctl/config.go`](../internal/fanctl/config.go). Parsing uses `go.yaml.in/yaml/v4` (`yaml.Node` tree) with strict rules:
+Implemented in [`internal/fanctl/config.go`](../internal/fanctl/config.go). Parsing uses `go.yaml.in/yaml/v4` struct decoding with `KnownFields(true)` and strict `UnmarshalYAML` scalar types:
 
 - Must contain **exactly one** YAML document (empty files and multi-document `---` streams are rejected).
-- Every mapping key must be a YAML string (`!!str`); duplicate keys and unknown keys are rejected.
-- YAML aliases (`&anchor` / `*alias`) are supported and dereferenced up to 64 hops.
+- Duplicate keys and unknown keys are rejected; non-string keys are rejected by `KnownFields(true)` or `allowedDMIKeys()` validation.
+- YAML aliases (`&anchor` / `*alias`) are supported natively by `yaml.Decoder`.
+- Explicit `null` on optional fields (`sio_port`, `chip_id`, `dcr_max`, `tach_num`, `refresh_s`, fan `name`) falls back to the field default.
 - Top-level mapping allows only one key: `platforms` (must be a non-empty sequence).
 
 ### Platform Entry Fields

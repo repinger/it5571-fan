@@ -48,7 +48,7 @@ flowchart TD
 
 4. **Configuration & Hardware Matching (`internal/fanctl/config.go`)**
    - Locates `platforms.yaml` (explicit path, next to symlink-resolved executable, or `/etc/it5571-fan/platforms.yaml`).
-   - Parses YAML 1.2 via `yaml.Node` (not struct unmarshaling) so duplicate keys, multi-document files, unknown keys, type mismatches (e.g., unquoted numeric DMI values), and out-of-range registers are strictly rejected.
+   - Parses YAML 1.2 via `yaml.Decoder` (`KnownFields(true)`) into typed raw structs with strict `UnmarshalYAML` scalar types so duplicate keys, multi-document files, unknown keys, type mismatches (e.g., unquoted numeric DMI values), and out-of-range registers are strictly rejected.
    - Reads allowed DMI keys from `/sys/class/dmi/id/` using `os.OpenRoot` to prevent symlink/path traversal outside `dmiDir`.
    - Selects exactly one platform profile by `--profile` name or exact DMI match.
 
@@ -69,8 +69,8 @@ flowchart TD
 | Decision | Rationale | Source |
 | --- | --- | --- |
 | Single `internal/fanctl` package | Codebase is ~1,260 LOC of production Go; one cohesive internal package avoids premature package fragmentation and keeps `internal` non-importable by external modules. | `internal/fanctl/` |
-| `yaml.Node` manual validator instead of struct tags | Enforces YAML 1.2 strictness: rejects duplicate mapping keys, non-string keys, multi-document streams, unquoted numbers in DMI match strings, and unknown fields. | [`config.go`](../internal/fanctl/config.go) |
-| `os.OpenRoot` for DMI reads | Confines sysfs reads to `dmiDir` and blocks symlink or path escape. Uses `root.Open` + `io.ReadAll` (comment notes compatibility with Go 1.24). | [`config.go:207-239`](../internal/fanctl/config.go#L207-L239) |
+| `KnownFields(true)` + strict scalar `UnmarshalYAML` types | Uses `go.yaml.in/yaml/v4` for struct decoding, alias resolution, duplicate-key errors, and line-numbered errors, while custom scalar types (`strictString`, `strictInt`, `strictPositiveFloat`) enforce YAML tag strictness (rejecting unquoted numeric DMI strings, bool/float ints, and string/non-finite/non-positive floats). | [`config.go`](../internal/fanctl/config.go) |
+| `os.OpenRoot` for DMI reads | Confines sysfs reads to `dmiDir` and blocks symlink or path escape using `(*os.Root).ReadFile`. | [`config.go:344-363`](../internal/fanctl/config.go#L344-L363) |
 | `PlatformConfig` passed by value | Treats loaded config as immutable across cold CLI paths (explicitly documented in `.golangci.yml` `gocritic` `hugeParam` disable comment). | [`.golangci.yml:145`](../.golangci.yml#L145) |
 | Dependency injection via `Deps` struct | Enables full end-to-end `Run` tests without root privileges, `/dev/port`, real sysfs DMI files, or spawning subprocesses. | [`cli.go`](../internal/fanctl/cli.go) |
 | Two-phase `set` argument parsing | `ParseArgs` runs before loading `platforms.yaml` so `--help` and `--config` work immediately; `ResolveSetRequest` validates PWM arity and optional trailing duration once `len(platform.Fans)` is known. | [`cli.go`](../internal/fanctl/cli.go) |

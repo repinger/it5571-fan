@@ -8,7 +8,7 @@ Supported hardware is declared in [`platforms.yaml`](../platforms.yaml) and matc
 
 - **Hardware-gated access**: Matches exact DMI fields before touching I/O ports, then verifies the 16-bit Super I/O chip ID (`0x20`/`0x21`) before issuing any EC read or write.
 - **Zero kernel module dependency**: Communicates directly with the EC via `/dev/port` using the standard `io.ReaderAt` / `io.WriterAt` / `io.Closer` interface.
-- **Strict YAML 1.2 schema validation**: Uses `go.yaml.in/yaml/v4` with an explicit `yaml.Node` validator rejecting unknown keys, duplicate keys, multi-document files, unquoted numeric DMI strings, and out-of-range registers.
+- **Strict YAML 1.2 schema validation**: Uses `go.yaml.in/yaml/v4` with `KnownFields(true)` struct decoding and strict `UnmarshalYAML` scalar types rejecting unknown keys, duplicate keys, multi-document files, unquoted numeric DMI strings, and out-of-range registers.
 - **Tachometer rollover safety**: Reads the 16-bit tach register pair using an MSB-LSB-MSB check and retries LSB once if the MSB changed mid-read.
 - **Round-half-to-even scaling**: Converts between user-facing PWM (`0..255`) and hardware DCR (`0..dcr_max`) using `math.RoundToEven`.
 - **Responsive manual hold loop & clean auto handoff**: Without a duration, `set` detaches into the background (tracked via `/run/it5571-fan.pid`); `auto` stops the active worker with `/proc/<pid>/comm` verification and lets the EC resume automatic thermal control. Timed `set` runs in the foreground and exits automatically.

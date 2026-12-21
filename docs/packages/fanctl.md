@@ -45,21 +45,20 @@ Source: [`internal/fanctl/config.go`](../../internal/fanctl/config.go) | Tests: 
 
 ### Key Functions
 
-- **`LoadPlatforms(path string) ([]PlatformConfig, error)`**: Reads the file, enforces single-document decoding (`decodeSingleYAMLDoc`), validates root/platform/match/fan mappings via `yaml.Node`, enforces unique platform names, and applies defaults.
+- **`LoadPlatforms(path string) ([]PlatformConfig, error)`**: Reads the file, enforces single-document decoding (`decodeSingleYAML`), decodes into `rawConfigFile`/`rawPlatform`/`rawFan` with `KnownFields(true)`, validates values and bounds, enforces unique platform names, and applies defaults.
 - **`DefaultConfigPaths() []string`**: Returns `[<resolved-exe-dir>/platforms.yaml, SystemConfigPath]`.
 - **`FindConfigPath(explicit *string, defaults ...string) (string, error)`**: Returns `*explicit` directly if non-nil, or the first candidate where `os.Stat` succeeds and `info.Mode().IsRegular()` is true.
-- **`ReadDMI(dmiDir string) map[string]string`**: Opens `dmiDir` via `os.OpenRoot` (symlink/path-escape containment), reads each allowed key with `root.Open` + `io.ReadAll`, trims whitespace, and omits missing/empty values.
+- **`ReadDMI(dmiDir string) map[string]string`**: Opens `dmiDir` via `os.OpenRoot` (symlink/path-escape containment), reads each allowed key with `root.ReadFile`, trims whitespace, and omits missing/empty values.
 - **`ResolvePlatform(platforms []PlatformConfig, profileName *string, dmiDir string) (PlatformConfig, error)`**: Matches by explicit name or exact DMI equality; refuses zero matches or ambiguous (>1) matches.
 
-### Validation Helpers
+### Validation Types & Helpers
 
-- `derefAlias`: Follows YAML alias nodes up to 64 hops to prevent cyclic alias loops.
-- `asMapping`: Requires `yaml.MappingNode`, string-only keys (`!!str`), and rejects duplicate keys.
-- `checkKeys`: Rejects unknown keys with sorted error output for determinism.
-- `asNonEmptyString`: Requires `!!str` (so unquoted numeric DMI values fail) and non-empty after `strings.TrimSpace`.
-- `asIntInRange` / `optionalUint8` / `optionalUint16`: Requires `!!int` within `[lo, hi]`.
-- `optionalPositiveInt64`: Requires `!!int` and `val > 0`.
-- `asPositiveFloat` / `optionalPositiveFloat`: Accepts `!!int` or `!!float` that decodes to a finite number `> 0`.
+- `strictString`: `UnmarshalYAML` requiring `!!str` (so unquoted numeric DMI values fail) and non-empty after `strings.TrimSpace`.
+- `strictInt`: `UnmarshalYAML` requiring `!!int` that decodes into `int64`.
+- `strictPositiveFloat`: `UnmarshalYAML` accepting `!!int` or `!!float` that decodes to a finite number `> 0` (reusing `isPositiveFinite`).
+- `decodeSingleYAML`: Decodes with `KnownFields(true)` and rejects empty files or trailing YAML documents.
+- `intInRange`: Applies optional default when nil and enforces `[lo, hi]` bounds.
+- `rawPlatform.build` / `buildMatch` / `buildFans`: Enforce required keys, allowed DMI keys (`allowedDMIKeys()`), non-empty `match`/`fans`, and default fan names (`fan1`, `fan2`, ...).
 
 ---
 

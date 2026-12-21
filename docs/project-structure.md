@@ -43,7 +43,7 @@ it5571-fan/
 | [`cmd/it5571-fan/main.go`](../cmd/it5571-fan/main.go) | Only `package main` file. Traps `SIGINT`/`SIGTERM`, invokes `fanctl.Run`, cleans up signal context, exits with returned code. |
 | [`internal/fanctl/cli.go`](../internal/fanctl/cli.go) | Owns the package doc comment, `ErrHelp`, `CLIOptions`, `Deps`, `Usage`, `ParseArgs`, `ResolveSetRequest`, detached worker spawn, `auto` dispatch, and `Run`. |
 | [`internal/fanctl/pid.go`](../internal/fanctl/pid.go) | Defines `DefaultPIDPath` and helpers to read/write/owner-remove the PID file, verify `/proc/<pid>/comm`, and stop an existing hold process via `SIGTERM`. |
-| [`internal/fanctl/config.go`](../internal/fanctl/config.go) | Defines `PlatformConfig`, `FanConfig`, hardware defaults, `yaml.Node` parser/validator, `DefaultConfigPaths`, `FindConfigPath`, `ReadDMI`, and `ResolvePlatform`. |
+| [`internal/fanctl/config.go`](../internal/fanctl/config.go) | Defines `PlatformConfig`, `FanConfig`, hardware defaults, strict YAML struct decoder/validator, `DefaultConfigPaths`, `FindConfigPath`, `ReadDMI`, and `ResolvePlatform`. |
 | [`internal/fanctl/port.go`](../internal/fanctl/port.go) | Defines `Port`, `OpenPort`, `EC`, Super I/O & I2EC register constants, `ReadChipID`, `I2ECRead`, `I2ECWrite`, and `ReadRPM`. |
 | [`internal/fanctl/fan.go`](../internal/fanctl/fan.go) | Pure conversion/parsing helpers (`PWMToDCR`, `DCRToPWM`, `ParsePWM`, `ParseDuration`), `PrintStatus`, and `Hold`. |
 | [`platforms.yaml`](../platforms.yaml) | Ships the default hardware definition for `lenovo-ideapad-pro-5-14irh8`. |

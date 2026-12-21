@@ -83,6 +83,6 @@ CI runs `go test -race -v ./...` and requires `gofmt -l cmd internal` to produce
 ### Extending CLI or Hardware Logic
 
 - **New CLI flag**: Add a case in `parseFlag` in [`cli.go`](../internal/fanctl/cli.go), update `Usage`, and add cases in [`cli_test.go`](../internal/fanctl/cli_test.go).
-- **New `platforms.yaml` field**: Add the key to `platformKeys()` or `fanKeys()` in [`config.go`](../internal/fanctl/config.go#L67-L86), add a field on `PlatformConfig`/`FanConfig`, parse with the `optional*` helpers, update [`platforms.yaml`](../platforms.yaml) docs, and add valid/invalid schema tests in [`config_test.go`](../internal/fanctl/config_test.go).
+- **New `platforms.yaml` field**: Add the field with a `yaml:"..."` tag to `rawPlatform` or `rawFan` in [`config.go`](../internal/fanctl/config.go#L129-L144) (using `strictString`, `strictInt`, or `strictPositiveFloat`), add a field on `PlatformConfig`/`FanConfig`, validate/default it in `rawPlatform.build` or `buildFans` (using `intInRange` for integers), update [`platforms.yaml`](../platforms.yaml) docs, and add valid/invalid schema tests in [`config_test.go`](../internal/fanctl/config_test.go).
 - **New EC operation**: Add a method on `*EC` in [`port.go`](../internal/fanctl/port.go) built on `SIORead`/`SIOWrite` or `I2ECRead`/`I2ECWrite`, and test with `fakePort` in [`port_test.go`](../internal/fanctl/port_test.go).
 - **New external dependency**: Add a field to `Deps` in [`cli.go`](../internal/fanctl/cli.go) and default it in `resolveDeps` (or `Run`) so tests stay hardware-free.
